@@ -2,7 +2,9 @@ import base64
 import json
 import requests
 import streamlit as st
+import bcrypt
 
+from supabase import create_client, Client
 # Configuration de la page
 st.set_page_config(
     page_title="Charles IA",
@@ -44,6 +46,26 @@ logo_b64 = get_base64_image("iconcharlesia.jpg")
 
 # Récupération de la clé API Groq depuis les secrets Streamlit
 GROQ_API_KEY = st.secrets.get("GROQ_API_KEY", "")
+# Connexion sécurisée à Supabase
+SUPABASE_URL = st.secrets.get("SUPABASE_URL", "")
+SUPABASE_KEY = st.secrets.get("SUPABASE_SERVICE_ROLE_KEY", "")
+
+@st.cache_resource
+def init_supabase():
+    if not SUPABASE_URL or not SUPABASE_KEY:
+        return None
+
+    return create_client(SUPABASE_URL, SUPABASE_KEY)
+
+supabase = init_supabase()
+if supabase:
+    try:
+        supabase.table("accounts").select("id").limit(1).execute()
+        st.success("Connexion Supabase réussie !")
+    except Exception as e:
+        st.error(f"Erreur Supabase : {e}")
+else:
+    st.error("Configuration Supabase manquante.")
 
 html_code = """
 <!DOCTYPE html>
