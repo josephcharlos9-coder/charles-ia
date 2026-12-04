@@ -1,490 +1,794 @@
 import base64
-import json
+import re
+from datetime import datetime, timedelta, timezone
+
+import bcrypt
 import requests
 import streamlit as st
-import bcrypt
+from supabase import create_client
 
-from supabase import create_client, Client
-# Configuration de la page
+
+# ============================================================
+# CONFIGURATION
+# ============================================================
+
 st.set_page_config(
     page_title="Charles IA",
     page_icon="🤖",
     layout="wide",
-    initial_sidebar_state="collapsed",
+    initial_sidebar_state="expanded",
 )
 
-# Style pour masquer l'interface Streamlit par défaut
+SUPABASE_URL = st.secrets.get("SUPABASE_URL", "")
+SUPABASE_KEY = st.secrets.get("SUPABASE_SERVICE_ROLE_KEY", "")
+GROQ_API_KEY = st.secrets.get("GROQ_API_KEY", "")
+
+TEXT_MODEL = "openai/gpt-oss-20b"
+VISION_MODEL = "qwen/qwen3.6-27b"
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+
+MAX_LOGIN_ATTEMPTS = 5
+LOCK_MINUTES = 15
+
+
+# ============================================================
+# STYLE
+# ============================================================
+
 st.markdown(
     """
     <style>
-        html, body, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
-            background-color: #000000 !important;
-            margin: 0 !important;
-            padding: 0 !important;
-        }
-        [data-testid="stHeader"], footer, .viewerBadge_container__1QSob, 
-        [data-testid="stStatusWidget"], #stDecoration, [data-testid="stDecoration"] { 
-            display: none !important; 
-        }
-        .block-container { padding: 0 !important; max-width: 100% !important; }
-        iframe { display: block; border: none !important; }
+    :root {
+        color-scheme: dark;
+    }
+    .stApp {
+        background: #08090b;
+        color: #f4f4f5;
+    }
+    [data-testid="stHeader"] {
+        background: rgba(8, 9, 11, 0.95);
+    }
+    [data-testid="stSidebar"] {
+        background: #101114;
+        border-right: 1px solid #24262b;
+    }
+    [data-testid="stSidebar"] > div:first-child {
+        background: #101114;
+    }
+    .block-container {
+        max-width: 980px;
+        padding-top: 2rem;
+        padding-bottom: 5rem;
+    }
+    h1, h2, h3, p, label, span {
+        color: #f4f4f5;
+    }
+    .brand-title {
+        font-size: 2rem;
+        font-weight: 750;
+        letter-spacing: -1px;
+        margin-bottom: 0;
+    }
+    .brand-subtitle {
+        color: #92949c;
+        margin-top: 4px;
+        font-size: 0.92rem;
+    }
+    .auth-card {
+        max-width: 460px;
+        margin: 7vh auto 0 auto;
+        padding: 2rem;
+        background: #111216;
+        border: 1px solid #292b31;
+        border-radius: 18px;
+    }
+    div[data-testid="stChatMessage"] {
+        background: #111216;
+        border: 1px solid #22242a;
+        border-radius: 16px;
+        padding: 0.8rem 1rem;
+        margin-bottom: 0.8rem;
+    }
+    div[data-testid="stChatInput"] textarea {
+        background: #15161a !important;
+        color: #ffffff !important;
+    }
+    .stTextInput input, .stPasswordInput input {
+        background: #17181d !important;
+        color: #ffffff !important;
+        border: 1px solid #30323a !important;
+        border-radius: 10px !important;
+    }
+    .stButton > button, .stFormSubmitButton > button {
+        border-radius: 10px;
+        border: 1px solid #34363e;
+        background: #1a1b20;
+        color: #f4f4f5;
+        min-height: 2.5rem;
+    }
+    .stButton > button:hover, .stFormSubmitButton > button:hover {
+        border-color: #777b87;
+        color: #ffffff;
+        background: #25262c;
+    }
+    [data-testid="stFileUploader"] {
+        background: #111216;
+        border: 1px dashed #34363e;
+        border-radius: 12px;
+        padding: 0.5rem;
+    }
+    .muted {
+        color: #92949c;
+        font-size: 0.85rem;
+    }
+    hr {
+        border-color: #292b31;
+    }
     </style>
-""",
+    """,
     unsafe_allow_html=True,
 )
 
 
-def get_base64_image(image_path):
-    try:
-        with open(image_path, "rb") as img_file:
-            return base64.b64encode(img_file.read()).decode()
-    except FileNotFoundError:
-        return ""
-
-
-logo_b64 = get_base64_image("iconcharlesia.jpg")
-
-# Récupération de la clé API Groq depuis les secrets Streamlit
-GROQ_API_KEY = st.secrets.get("GROQ_API_KEY", "")
-# Connexion sécurisée à Supabase
-SUPABASE_URL = st.secrets.get("SUPABASE_URL", "")
-SUPABASE_KEY = st.secrets.get("SUPABASE_SERVICE_ROLE_KEY", "")
+# ============================================================
+# SUPABASE
+# ============================================================
 
 @st.cache_resource
-def init_supabase():
+def get_supabase():
     if not SUPABASE_URL or not SUPABASE_KEY:
         return None
-
     return create_client(SUPABASE_URL, SUPABASE_KEY)
 
-supabase = init_supabase()
-if supabase:
+
+supabase = get_supabase()
+
+
+def utc_now():
+    return datetime.now(timezone.utc)
+
+
+def parse_datetime(value):
+    if not value:
+        return None
     try:
-        supabase.table("accounts").select("id").limit(1).execute()
-        st.success("Connexion Supabase réussie !")
-    except Exception as e:
-        st.error(f"Erreur Supabase : {e}")
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+# ============================================================
+# SESSION STATE
+# ============================================================
+
+def initialize_state():
+    defaults = {
+        "authenticated": False,
+        "account_id": None,
+        "username": None,
+        "auth_mode": "login",
+        "active_conversation_id": None,
+        "history_search": "",
+    }
+    for key, value in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = value
+
+
+initialize_state()
+
+
+# ============================================================
+# AUTHENTICATION
+# ============================================================
+
+def normalize_username(username):
+    return username.strip().lower()
+
+
+def validate_credentials(username, password):
+    username = username.strip()
+
+    if not re.fullmatch(r"[A-Za-z0-9_]{3,20}", username):
+        return False, "Le nom d'utilisateur doit contenir 3 à 20 caractères : lettres, chiffres ou _."
+
+    if len(password) != 4:
+        return False, "Le mot de passe doit contenir exactement 4 caractères."
+
+    return True, ""
+
+
+def get_login_attempt(username_key):
+    result = (
+        supabase.table("login_attempts")
+        .select("*")
+        .eq("username_key", username_key)
+        .limit(1)
+        .execute()
+    )
+    return result.data[0] if result.data else None
+
+
+def register_account(username, password):
+    valid, message = validate_credentials(username, password)
+    if not valid:
+        return False, message
+
+    password_hash = bcrypt.hashpw(
+        password.encode("utf-8"),
+        bcrypt.gensalt(rounds=12),
+    ).decode("utf-8")
+
+    try:
+        supabase.table("accounts").insert(
+            {
+                "username": username.strip().lower(),
+                "password_hash": password_hash,
+            }
+        ).execute()
+        return True, "Compte créé. Tu peux maintenant te connecter."
+    except Exception:
+        # Ne pas révéler les détails internes de la base à l'utilisateur.
+        return False, "Ce nom d'utilisateur est peut-être déjà utilisé. Essaie-en un autre."
+
+
+def login_account(username, password):
+    valid, message = validate_credentials(username, password)
+    if not valid:
+        return False, message
+
+    username_key = normalize_username(username)
+
+    try:
+        attempt = get_login_attempt(username_key)
+        if attempt:
+            locked_until = parse_datetime(attempt.get("locked_until"))
+            if locked_until and locked_until > utc_now():
+                remaining = max(1, int((locked_until - utc_now()).total_seconds() / 60))
+                return False, f"Trop de tentatives. Réessaie dans environ {remaining} minute(s)."
+            if locked_until and locked_until <= utc_now():
+                # Réinitialiser le compteur après expiration du blocage.
+                supabase.table("login_attempts").delete().eq(
+                    "username_key", username_key
+                ).execute()
+                attempt = None
+
+        result = (
+            supabase.table("accounts")
+            .select("id, username, password_hash")
+            .eq("username", username_key)
+            .limit(1)
+            .execute()
+        )
+        account = result.data[0] if result.data else None
+
+        password_ok = False
+        if account:
+            try:
+                password_ok = bcrypt.checkpw(
+                    password.encode("utf-8"),
+                    account["password_hash"].encode("utf-8"),
+                )
+            except (ValueError, TypeError, KeyError):
+                password_ok = False
+
+        if not account or not password_ok:
+            failed = int(attempt.get("failed_attempts", 0)) + 1 if attempt else 1
+            lock_until = None
+            if failed >= MAX_LOGIN_ATTEMPTS:
+                lock_until = (utc_now() + timedelta(minutes=LOCK_MINUTES)).isoformat()
+
+            supabase.table("login_attempts").upsert(
+                {
+                    "username_key": username_key,
+                    "failed_attempts": failed,
+                    "locked_until": lock_until,
+                    "updated_at": utc_now().isoformat(),
+                },
+                on_conflict="username_key",
+            ).execute()
+
+            if failed >= MAX_LOGIN_ATTEMPTS:
+                return False, f"Trop de tentatives. Compte temporairement bloqué pendant {LOCK_MINUTES} minutes."
+            return False, "Nom d'utilisateur ou mot de passe incorrect."
+
+        supabase.table("login_attempts").delete().eq(
+            "username_key", username_key
+        ).execute()
+
+        st.session_state.authenticated = True
+        st.session_state.account_id = account["id"]
+        st.session_state.username = account["username"]
+        st.session_state.active_conversation_id = None
+        return True, "Connexion réussie."
+
+    except Exception as error:
+        return False, f"Erreur pendant la connexion à la base de données : {error}"
+
+
+def logout():
+    st.session_state.authenticated = False
+    st.session_state.account_id = None
+    st.session_state.username = None
+    st.session_state.active_conversation_id = None
+    st.session_state.history_search = ""
+
+
+# ============================================================
+# CONVERSATIONS AND MESSAGES
+# ============================================================
+
+def list_conversations():
+    result = (
+        supabase.table("conversations")
+        .select("id, title, created_at, updated_at")
+        .eq("account_id", st.session_state.account_id)
+        .order("updated_at", desc=True)
+        .execute()
+    )
+    return result.data or []
+
+
+def conversation_belongs_to_user(conversation_id):
+    if not conversation_id:
+        return False
+    result = (
+        supabase.table("conversations")
+        .select("id")
+        .eq("id", conversation_id)
+        .eq("account_id", st.session_state.account_id)
+        .limit(1)
+        .execute()
+    )
+    return bool(result.data)
+
+
+def create_conversation(first_message):
+    title = " ".join(first_message.strip().split())[:55] or "Nouvelle discussion"
+    result = (
+        supabase.table("conversations")
+        .insert(
+            {
+                "account_id": st.session_state.account_id,
+                "title": title,
+                "updated_at": utc_now().isoformat(),
+            }
+        )
+        .execute()
+    )
+    conversation = result.data[0]
+    st.session_state.active_conversation_id = conversation["id"]
+    return conversation["id"]
+
+
+def save_message(conversation_id, role, content):
+    if not conversation_belongs_to_user(conversation_id):
+        raise PermissionError("Conversation non autorisée.")
+
+    supabase.table("messages").insert(
+        {
+            "conversation_id": conversation_id,
+            "role": role,
+            "content": content,
+        }
+    ).execute()
+
+    supabase.table("conversations").update(
+        {"updated_at": utc_now().isoformat()}
+    ).eq(
+        "id", conversation_id
+    ).eq(
+        "account_id", st.session_state.account_id
+    ).execute()
+
+
+def load_messages(conversation_id):
+    if not conversation_belongs_to_user(conversation_id):
+        return []
+
+    result = (
+        supabase.table("messages")
+        .select("id, role, content, created_at")
+        .eq("conversation_id", conversation_id)
+        .order("created_at")
+        .execute()
+    )
+    return result.data or []
+
+
+def rename_conversation(conversation_id, new_title):
+    title = " ".join(new_title.strip().split())[:70]
+    if not title or not conversation_belongs_to_user(conversation_id):
+        return False
+
+    supabase.table("conversations").update(
+        {"title": title, "updated_at": utc_now().isoformat()}
+    ).eq(
+        "id", conversation_id
+    ).eq(
+        "account_id", st.session_state.account_id
+    ).execute()
+    return True
+
+
+def delete_conversation(conversation_id):
+    if not conversation_belongs_to_user(conversation_id):
+        return False
+
+    supabase.table("conversations").delete().eq(
+        "id", conversation_id
+    ).eq(
+        "account_id", st.session_state.account_id
+    ).execute()
+
+    if st.session_state.active_conversation_id == conversation_id:
+        st.session_state.active_conversation_id = None
+    return True
+
+
+# ============================================================
+# GROQ API - SERVER SIDE ONLY
+# ============================================================
+
+SYSTEM_PROMPT = """
+Tu es Charles IA, un assistant intelligent, précis et utile.
+Réponds dans la langue utilisée par l'utilisateur.
+Si l'utilisateur écrit en français, réponds en français.
+Si l'utilisateur écrit en anglais, réponds en anglais.
+Explique clairement, structure les réponses et signale les incertitudes.
+Ne prétends jamais avoir effectué une action que tu n'as pas réalisée.
+"""
+
+
+def ask_groq(history, user_text, image_bytes=None, image_mime="image/jpeg"):
+    if not GROQ_API_KEY:
+        raise RuntimeError("La clé GROQ_API_KEY n'est pas configurée dans les secrets Streamlit.")
+
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+
+    # Contexte récent pour limiter la taille des requêtes.
+    for item in history[-12:]:
+        if item["role"] in ("user", "assistant"):
+            messages.append(
+                {"role": item["role"], "content": item["content"]}
+            )
+
+    if image_bytes:
+        encoded = base64.b64encode(image_bytes).decode("utf-8")
+        data_url = f"data:{image_mime};base64,{encoded}"
+        content = []
+        if user_text.strip():
+            content.append({"type": "text", "text": user_text.strip()})
+        else:
+            content.append({"type": "text", "text": "Décris et analyse cette image."})
+        content.append(
+            {
+                "type": "image_url",
+                "image_url": {"url": data_url},
+            }
+        )
+        messages.append({"role": "user", "content": content})
+        model = VISION_MODEL
+    else:
+        messages.append({"role": "user", "content": user_text})
+        model = TEXT_MODEL
+
+    response = requests.post(
+        GROQ_URL,
+        headers={
+            "Authorization": f"Bearer {GROQ_API_KEY}",
+            "Content-Type": "application/json",
+        },
+        json={
+            "model": model,
+            "messages": messages,
+            "temperature": 0.7,
+            "max_tokens": 2048,
+        },
+        timeout=90,
+    )
+
+    if not response.ok:
+        try:
+            detail = response.json().get("error", {}).get("message", response.text)
+        except Exception:
+            detail = response.text
+        raise RuntimeError(f"Erreur Groq ({response.status_code}) : {detail}")
+
+    data = response.json()
+    return data["choices"][0]["message"]["content"]
+
+
+# ============================================================
+# AUTH SCREEN
+# ============================================================
+
+def render_auth():
+    st.markdown("<div style='height:4vh'></div>", unsafe_allow_html=True)
+    left, center, right = st.columns([1, 1.15, 1])
+
+    with center:
+        st.markdown(
+            """
+            <div style="text-align:center; margin-bottom:25px;">
+                <div style="font-size:48px;">🤖</div>
+                <div class="brand-title">Charles IA</div>
+                <div class="brand-subtitle">Votre assistant intelligent</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        if st.session_state.auth_mode == "login":
+            st.subheader("Connexion")
+            st.caption("Connecte-toi pour retrouver tes conversations.")
+            with st.form("login_form"):
+                username = st.text_input("Nom d'utilisateur", max_chars=20)
+                password = st.text_input(
+                    "Mot de passe (4 caractères)",
+                    type="password",
+                    max_chars=4,
+                )
+                submitted = st.form_submit_button("Se connecter", use_container_width=True)
+
+            if submitted:
+                if not supabase:
+                    st.error("Supabase n'est pas configuré. Vérifie les secrets Streamlit.")
+                else:
+                    ok, message = login_account(username, password)
+                    if ok:
+                        st.success(message)
+                        st.rerun()
+                    else:
+                        st.error(message)
+
+            st.markdown("---")
+            st.write("Tu n'as pas encore de compte ?")
+            if st.button("Créer un compte", use_container_width=True):
+                st.session_state.auth_mode = "register"
+                st.rerun()
+
+        else:
+            st.subheader("Créer un compte")
+            st.caption("Choisis un nom d'utilisateur unique.")
+            with st.form("register_form"):
+                username = st.text_input("Nom d'utilisateur", max_chars=20)
+                password = st.text_input(
+                    "Mot de passe (exactement 4 caractères)",
+                    type="password",
+                    max_chars=4,
+                )
+                password_confirm = st.text_input(
+                    "Confirmer le mot de passe",
+                    type="password",
+                    max_chars=4,
+                )
+                submitted = st.form_submit_button("Créer mon compte", use_container_width=True)
+
+            if submitted:
+                if not supabase:
+                    st.error("Supabase n'est pas configuré. Vérifie les secrets Streamlit.")
+                elif password != password_confirm:
+                    st.error("Les deux mots de passe ne correspondent pas.")
+                else:
+                    ok, message = register_account(username, password)
+                    if ok:
+                        st.success(message)
+                        st.session_state.auth_mode = "login"
+                    else:
+                        st.error(message)
+
+            st.markdown("---")
+            st.write("Tu as déjà un compte ?")
+            if st.button("Retour à la connexion", use_container_width=True):
+                st.session_state.auth_mode = "login"
+                st.rerun()
+
+        st.markdown(
+            "<p class='muted' style='text-align:center;margin-top:22px;'>Charles IA • Learn, create and explore</p>",
+            unsafe_allow_html=True,
+        )
+
+
+# ============================================================
+# CHAT APPLICATION
+# ============================================================
+
+def render_sidebar():
+    with st.sidebar:
+        st.markdown(
+            """
+            <div style="padding:8px 0 18px 0;">
+                <div style="font-size:25px;font-weight:750;">🤖 Charles IA</div>
+                <div class="muted">Votre assistant personnel</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        st.markdown(f"**{st.session_state.username}**")
+        st.caption("Compte personnel")
+
+        if st.button("＋ Nouvelle discussion", use_container_width=True):
+            st.session_state.active_conversation_id = None
+            st.rerun()
+
+        st.divider()
+        st.text_input("Rechercher une discussion", key="history_search")
+
+        try:
+            conversations = list_conversations()
+        except Exception as error:
+            st.error(f"Impossible de charger l'historique : {error}")
+            conversations = []
+
+        query = st.session_state.history_search.strip().lower()
+        if query:
+            conversations = [
+                item for item in conversations
+                if query in item.get("title", "").lower()
+            ]
+
+        st.caption("HISTORIQUE")
+        if not conversations:
+            st.caption("Aucune discussion enregistrée.")
+        else:
+            for conversation in conversations:
+                is_active = (
+                    conversation["id"] == st.session_state.active_conversation_id
+                )
+                label = ("● " if is_active else "") + conversation["title"]
+                if st.button(
+                    label,
+                    key=f"conversation_{conversation['id']}",
+                    use_container_width=True,
+                ):
+                    st.session_state.active_conversation_id = conversation["id"]
+                    st.rerun()
+
+        st.divider()
+
+        active_id = st.session_state.active_conversation_id
+        if active_id and conversation_belongs_to_user(active_id):
+            with st.expander("Gérer cette discussion"):
+                current = next(
+                    (c for c in list_conversations() if c["id"] == active_id),
+                    None,
+                )
+                if current:
+                    with st.form("rename_form"):
+                        new_title = st.text_input(
+                            "Nouveau titre",
+                            value=current["title"],
+                            max_chars=70,
+                        )
+                        rename_clicked = st.form_submit_button("Renommer")
+                    if rename_clicked:
+                        if rename_conversation(active_id, new_title):
+                            st.success("Discussion renommée.")
+                            st.rerun()
+
+                    if st.button(
+                        "Supprimer cette discussion",
+                        key="delete_active_conversation",
+                        use_container_width=True,
+                    ):
+                        delete_conversation(active_id)
+                        st.rerun()
+
+        st.divider()
+        if st.button("Se déconnecter", use_container_width=True):
+            logout()
+            st.rerun()
+
+
+def render_chat():
+    render_sidebar()
+
+    st.markdown(
+        """
+        <div style="text-align:center; padding:12px 0 24px 0;">
+            <div class="brand-title">Charles IA</div>
+            <div class="brand-subtitle">Comment puis-je t'aider aujourd'hui ?</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    active_id = st.session_state.active_conversation_id
+    messages = []
+
+    if active_id:
+        if conversation_belongs_to_user(active_id):
+            try:
+                messages = load_messages(active_id)
+            except Exception as error:
+                st.error(f"Erreur de chargement des messages : {error}")
+        else:
+            st.session_state.active_conversation_id = None
+            active_id = None
+
+    for message in messages:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+
+    # L'image est traitée côté serveur. Elle n'est pas conservée dans l'historique
+    # pour le moment : seule la mention [Image jointe] est enregistrée.
+    uploaded_image = st.file_uploader(
+        "Joindre une image (facultatif)",
+        type=["png", "jpg", "jpeg", "webp"],
+        key="chat_image_upload",
+        label_visibility="collapsed",
+    )
+
+    if uploaded_image:
+        st.image(uploaded_image, caption="Image prête à être envoyée", width=220)
+
+    prompt = st.chat_input("Écris ton message à Charles IA...")
+
+    if prompt:
+        if not prompt.strip() and not uploaded_image:
+            st.warning("Écris un message ou joins une image.")
+            return
+
+        user_text = prompt.strip()
+        stored_user_text = user_text or "Analyse cette image."
+        if uploaded_image:
+            stored_user_text += "\n\n[Image jointe]"
+
+        try:
+            if not active_id:
+                active_id = create_conversation(stored_user_text)
+
+            # Sauvegarde du message utilisateur avant l'appel au modèle.
+            save_message(active_id, "user", stored_user_text)
+
+            with st.chat_message("user"):
+                st.markdown(stored_user_text)
+                if uploaded_image:
+                    st.image(uploaded_image, width=220)
+
+            with st.chat_message("assistant"):
+                with st.spinner("Charles IA réfléchit..."):
+                    # Ne pas renvoyer le marqueur [Image jointe] comme texte
+                    # lorsque le contenu réel de l'image est fourni.
+                    api_text = user_text or "Analyse cette image."
+                    image_bytes = uploaded_image.getvalue() if uploaded_image else None
+                    image_mime = uploaded_image.type if uploaded_image else "image/jpeg"
+
+                    # L'historique contient déjà le message utilisateur courant.
+                    history_for_model = load_messages(active_id)[:-1]
+                    answer = ask_groq(
+                        history_for_model,
+                        api_text,
+                        image_bytes=image_bytes,
+                        image_mime=image_mime,
+                    )
+                    st.markdown(answer)
+
+            save_message(active_id, "assistant", answer)
+            st.rerun()
+
+        except Exception as error:
+            st.error(f"Une erreur est survenue : {error}")
+
+
+# ============================================================
+# MAIN
+# ============================================================
+
+if not supabase:
+    st.error(
+        "Configuration Supabase manquante. Ajoute SUPABASE_URL et "
+        "SUPABASE_SERVICE_ROLE_KEY dans les secrets de ton application Streamlit."
+    )
+elif not st.session_state.authenticated:
+    render_auth()
 else:
-    st.error("Configuration Supabase manquante.")
-
-html_code = """
-<!DOCTYPE html>
-<html lang="fr">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Charles IA</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <script src="https://unpkg.com/lucide@latest"></script>
-  <!-- Parser Markdown -->
-  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-
-  <style>
-    :root {
-      --bg-app: #000000;
-      --card-bg: #121212;
-      --input-bg: #1f1f1f;
-      --text-main: #FFFFFF;
-      --text-muted: #8e8e93;
-      --border-color: #2a2a2a;
-      --radius-lg: 24px;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Plus Jakarta Sans', sans-serif; }
-    html, body { background: var(--bg-app); height: 100vh; width: 100vw; overflow: hidden; color: var(--text-main); }
-    .app-container { display: flex; flex-direction: column; height: 100vh; width: 100vw; background-color: var(--bg-app); }
-    .app-header { display: flex; align-items: center; justify-content: space-between; padding: 16px 24px; }
-    .brand-logo { font-weight: 600; font-size: 1.05rem; color: var(--text-main); display: flex; align-items: center; gap: 8px; cursor: pointer; }
-    .header-btn { background: none; border: none; color: var(--text-main); cursor: pointer; padding: 6px; border-radius: 50%; }
-    .chat-body { flex: 1; overflow-y: auto; display: flex; flex-direction: column; align-items: center; padding: 20px; }
-    .welcome-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; margin: auto; text-align: center; gap: 24px; max-width: 600px; width: 100%; }
-    .welcome-logo { width: 130px; height: 130px; object-fit: contain; border-radius: 20px; }
-    .welcome-title { font-size: 2rem; font-weight: 600; }
-    .input-container-wrapper { width: 100%; max-width: 720px; margin: 0 auto; padding: 16px; padding-bottom: 35px; }
-    .chat-form { background-color: var(--input-bg); border-radius: var(--radius-lg); padding: 12px 16px; border: 1px solid var(--border-color); display: flex; flex-direction: column; gap: 12px; }
-    .input-field { border: none; outline: none; background: transparent; font-size: 1rem; color: var(--text-main); width: 100%; resize: none; max-height: 150px; }
-    .form-actions { display: flex; align-items: center; justify-content: space-between; }
-    .actions-left, .actions-right { display: flex; align-items: center; gap: 8px; }
-    .icon-action-btn { background: none; border: none; color: var(--text-muted); cursor: pointer; padding: 6px; display: flex; align-items: center; justify-content: center; border-radius: 50%; transition: all 0.2s; }
-    .send-btn { background-color: var(--text-main); color: #000; width: 32px; height: 32px; border-radius: 50%; border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; }
-    .suggestions-grid { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
-    .suggestion-chip { background-color: var(--card-bg); border: 1px solid var(--border-color); padding: 10px 16px; border-radius: 16px; font-size: 0.9rem; cursor: pointer; display: flex; align-items: center; gap: 8px; }
-    .message-list { width: 100%; max-width: 720px; display: flex; flex-direction: column; gap: 16px; margin: 0 auto; padding-bottom: 20px; }
-    
-    /* Styles Prévisualisation Fichier */
-    .file-preview-container { display: none; align-items: center; gap: 10px; background: #2a2a2a; padding: 8px 12px; border-radius: 12px; width: fit-content; margin-bottom: 4px; }
-    .file-preview-thumb { width: 40px; height: 40px; border-radius: 8px; object-fit: cover; display: none; }
-    .file-preview-name { font-size: 0.85rem; color: #fff; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .remove-file-btn { background: none; border: none; color: #8e8e93; cursor: pointer; font-size: 1rem; padding: 2px 6px; }
-
-    /* Styles Markdown */
-    .message-bubble { max-width: 85%; padding: 14px 18px; border-radius: 16px; font-size: 0.95rem; line-height: 1.6; word-break: break-word; }
-    .message-user { align-self: flex-end; background-color: #212121; color: #FFFFFF; border-bottom-right-radius: 4px; }
-    .message-assistant { align-self: flex-start; background-color: transparent; color: #FFFFFF; padding-left: 0; }
-    .message-assistant p { margin-bottom: 8px; }
-    .message-assistant ul, .message-assistant ol { margin-left: 20px; margin-bottom: 8px; }
-    .message-assistant h1, .message-assistant h2, .message-assistant h3 { margin-top: 12px; margin-bottom: 6px; font-weight: 600; }
-    .message-assistant code { background: #2a2a2a; padding: 2px 6px; border-radius: 4px; font-family: monospace; font-size: 0.85em; }
-    .message-assistant pre { background: #1a1a1a; padding: 12px; border-radius: 8px; overflow-x: auto; margin: 8px 0; }
-    .message-assistant pre code { background: transparent; padding: 0; }
-    .message-media-img { max-width: 100%; max-height: 250px; border-radius: 12px; margin-bottom: 8px; display: block; }
-
-    .bottom-banner { max-width: 600px; margin: 0 auto 12px auto; background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 16px; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; width: calc(100% - 32px); }
-    .banner-info { display: flex; align-items: center; gap: 12px; }
-    .banner-icon-box { width: 36px; height: 36px; border-radius: 50%; background: linear-gradient(135deg, #3b82f6, #9333ea); display: flex; align-items: center; justify-content: center; color: #fff; }
-    .voice-launch-btn { background-color: #262626; color: var(--text-main); border: 1px solid var(--border-color); padding: 6px 14px; border-radius: 20px; font-size: 0.8rem; cursor: pointer; }
-
-    .thinking-loader { display: inline-flex; align-items: center; justify-content: center; padding: 4px 0; }
-    .thinking-flower { width: 28px; height: 28px; fill: #4c6ef5; animation: spinPulse 2s linear infinite; }
-    @keyframes spinPulse {
-      0% { transform: rotate(0deg) scale(0.85); opacity: 0.6; }
-      50% { transform: rotate(180deg) scale(1.1); opacity: 1; }
-      100% { transform: rotate(360deg) scale(0.85); opacity: 0.6; }
-    }
-
-    .mic-active {
-      color: #ef4444 !important;
-      animation: pulseMic 1.2s infinite;
-    }
-    @keyframes pulseMic {
-      0% { transform: scale(1); }
-      50% { transform: scale(1.15); }
-      100% { transform: scale(1); }
-    }
-  </style>
-</head>
-<body>
-  <div class="app-container">
-    <header class="app-header">
-      <div class="brand-logo" onclick="resetChat()">
-        <span>Charles IA</span>
-        <i data-lucide="chevron-down" style="width: 16px; height: 16px;"></i>
-      </div>
-      <button class="header-btn" title="Nouvelle discussion" onclick="resetChat()">
-        <i data-lucide="square-pen" style="width: 20px; height: 20px;"></i>
-      </button>
-    </header>
-
-    <main class="chat-body" id="chatBody">
-      <div class="welcome-screen" id="welcomeScreen">
-        <img src="data:image/jpeg;base64,__LOGO_B64__" alt="Logo Charles IA" class="welcome-logo" />
-        <h1 class="welcome-title">Comment puis-je vous aider ?</h1>
-        <div class="suggestions-grid">
-          <div class="suggestion-chip" onclick="selectPrompt('Analyse cette image')">
-            <i data-lucide="image" style="width: 18px; height: 18px; color: #3b82f6;"></i>
-            <span>Analyser une image</span>
-          </div>
-          <div class="suggestion-chip" onclick="selectPrompt('Écrire ou modifier du code')">
-            <i data-lucide="pen-tool" style="width: 18px; height: 18px; color: #10b981;"></i>
-            <span>Écrire ou modifier</span>
-          </div>
-          <div class="suggestion-chip" onclick="selectPrompt('Faire une recherche')">
-            <i data-lucide="globe" style="width: 18px; height: 18px; color: #f59e0b;"></i>
-            <span>Faire une recherche</span>
-          </div>
-        </div>
-      </div>
-      <div class="message-list" id="messageList"></div>
-    </main>
-
-    <div class="bottom-banner" id="bottomBanner">
-      <div class="banner-info">
-        <div class="banner-icon-box"><i data-lucide="headphones" style="width: 18px; height: 18px;"></i></div>
-        <div>
-          <h4 style="font-size:0.85rem;">Découvrez la nouvelle Voix</h4>
-          <p style="font-size:0.75rem; color:var(--text-muted);">Conversations dynamiques avec Charles IA</p>
-        </div>
-      </div>
-      <button class="voice-launch-btn" onclick="toggleVoiceInput()">Lancer Voix</button>
-    </div>
-
-    <div class="input-container-wrapper">
-      <form class="chat-form" id="chatForm">
-        <div class="file-preview-container" id="filePreviewContainer">
-          <img id="filePreviewThumb" class="file-preview-thumb" src="" alt="Aperçu" />
-          <span id="filePreviewName" class="file-preview-name"></span>
-          <button type="button" class="remove-file-btn" onclick="clearSelectedFile()">✕</button>
-        </div>
-        <textarea class="input-field" id="userInput" rows="1" placeholder="Poser une question à Charles IA..."></textarea>
-        <div class="form-actions">
-          <div class="actions-left">
-            <input type="file" id="fileInput" accept="image/*" style="display: none;" onchange="handleFileSelect(event)">
-            <button type="button" class="icon-action-btn" onclick="document.getElementById('fileInput').click()"><i data-lucide="plus" style="width: 20px; height: 20px;"></i></button>
-            <button type="button" class="icon-action-btn"><i data-lucide="sliders-horizontal" style="width: 18px; height: 18px;"></i></button>
-            <button type="button" class="icon-action-btn"><i data-lucide="search" style="width: 18px; height: 18px;"></i></button>
-          </div>
-          <div class="actions-right">
-            <button type="button" class="icon-action-btn" id="micBtn" onclick="toggleVoiceInput()" title="Parler à Charles IA">
-              <i data-lucide="mic" id="micIcon" style="width: 18px; height: 18px;"></i>
-            </button>
-            <button type="submit" class="send-btn"><i data-lucide="arrow-up" style="width: 18px; height: 18px;"></i></button>
-          </div>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <script>
-    lucide.createIcons();
-    const chatForm = document.getElementById('chatForm');
-    const userInput = document.getElementById('userInput');
-    const messageList = document.getElementById('messageList');
-    const welcomeScreen = document.getElementById('welcomeScreen');
-    const bottomBanner = document.getElementById('bottomBanner');
-    const chatBody = document.getElementById('chatBody');
-    const fileInput = document.getElementById('fileInput');
-    const filePreviewContainer = document.getElementById('filePreviewContainer');
-    const filePreviewThumb = document.getElementById('filePreviewThumb');
-    const filePreviewName = document.getElementById('filePreviewName');
-    const micBtn = document.getElementById('micBtn');
-
-    let currentFile = null;
-
-    const placeholders = [
-      "Poser une question à Charles IA...",
-      "Demandez-moi d'analyser une image 🖼️",
-      "Demandez-moi d'écrire ou corriger du code 💻",
-      "Générez des idées créatives ✨",
-      "Posez une question sur n'importe quel sujet 🌐",
-      "Besoin d’un coup de main en Python ?",
-      "Libère ta créativité avec Charles IA 🎨"
-    ];
-
-    let placeholderIndex = 0;
-    setInterval(() => {
-      placeholderIndex = (placeholderIndex + 1) % placeholders.length;
-      userInput.setAttribute('placeholder', placeholders[placeholderIndex]);
-    }, 4000);
-
-    const apiKey = "__GROQ_API_KEY__";
-
-    // Modifié : Règle stricte d'adaptation de la langue ajoutée dans le prompt système
-    const systemPrompt = "Tu es Charles IA, un assistant virtuel intelligent, professionnel et charismatique. Règle absolue de langue : Réponds TOUJOURS dans la même langue que celle utilisée par l'utilisateur dans son dernier message (ex: français si l'utilisateur écrit en français, anglais s'il écrit en anglais, espagnol s'il écrit en espagnol, etc.). Utilise régulièrement des emojis 🤖✨ pour rendre tes réponses vivantes et dynamiques. SEULEMENT si un utilisateur te pose une question directe sur ton créateur, réponds en présentant ton créateur avec ces détails précis : 'Mon créateur est Charles Joseph 🤖✨\\nC'est un jeune passionné de technologie et de basketball de 19 ans (68 kg) 🏀💻 Il a grandi à Bukavu et habite actuellement à Lukanga pour ses études universitaires à l'UNILUK 🎓📍\\nEn tant que développeur, il maîtrise la programmation (notamment avec Python, PySide6, PyQt6, HTML, CSS et JavaScript) ainsi que le montage vidéo et le graphisme 👨‍💻🎨 Côté cœur, il est épanoui et en couple 💑❤️ Et lorsqu'il n'est pas en train de coder ou de concevoir des projets tech, c'est sur un terrain de basket qu'il trouve son véritable équilibre et sa paix intérieure 🏀🔥'";
-
-    let contentsHistory = [];
-
-    const loaderHTML = `
-      <div class="thinking-loader">
-        <svg class="thinking-flower" viewBox="0 0 24 24">
-          <path d="M12 2C12.55 2 13 2.45 13 3V5.07C14.73 5.43 16.2 6.42 17.15 7.85L18.62 6.38C19.01 5.99 19.64 5.99 20.03 6.38C20.42 6.77 20.42 7.4 20.03 7.79L18.56 9.26C19.58 10.21 20.57 11.68 20.93 13.41H23C23.55 13.41 24 13.86 24 14.41C24 14.96 23.55 15.41 23 15.41H20.93C20.57 17.14 19.58 18.61 18.56 19.56L20.03 21.03C20.42 21.42 20.42 22.05 20.03 22.44C19.64 22.83 19.01 22.83 18.62 22.44L17.15 20.97C16.2 21.9 14.73 22.89 13 23.25V25.32C13 25.87 12.55 26.32 12 26.32C11.45 26.32 11 25.87 11 25.32V23.25C9.27 22.89 7.8 21.9 6.85 20.97L5.38 22.44C4.99 22.83 4.36 22.83 3.97 22.44C3.58 22.05 3.58 21.42 3.97 21.03L5.44 19.56C4.42 18.61 3.43 17.14 3.07 15.41H1C0.45 15.41 0 14.96 0 14.41C0 13.86 0.45 13.41 1 13.41H3.07C3.43 11.68 4.42 10.21 5.44 9.26L3.97 7.79C3.58 7.4 3.58 6.77 3.97 6.38C4.36 5.99 4.99 5.99 5.38 6.38L6.85 7.85C7.8 6.42 9.27 5.43 11 5.07V3C11 2.45 11.45 2 12 2Z" />
-        </svg>
-      </div>
-    `;
-
-    // Reconnaissance Vocale
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    let recognition = null;
-    let isListening = false;
-
-    if (SpeechRecognition) {
-      recognition = new SpeechRecognition();
-      recognition.continuous = false;
-      recognition.lang = 'fr-FR';
-      recognition.interimResults = true;
-
-      recognition.onstart = function() {
-        isListening = true;
-        if (micBtn) micBtn.classList.add('mic-active');
-      };
-
-      recognition.onresult = function(event) {
-        let transcript = '';
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          transcript += event.results[i][0].transcript;
-        }
-        userInput.value = transcript;
-      };
-
-      recognition.onerror = function() { stopVoiceInput(); };
-      recognition.onend = function() {
-        stopVoiceInput();
-        if (userInput.value.trim().length > 0) {
-          chatForm.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
-        }
-      };
-    }
-
-    function toggleVoiceInput() {
-      if (!recognition) {
-        alert("La reconnaissance vocale n'est pas supportée par votre navigateur.");
-        return;
-      }
-      isListening ? recognition.stop() : (userInput.value = '', recognition.start());
-    }
-
-    function stopVoiceInput() {
-      isListening = false;
-      if (micBtn) micBtn.classList.remove('mic-active');
-    }
-
-    function handleFileSelect(event) {
-      const file = event.target.files[0];
-      if (!file) return;
-
-      const reader = new FileReader();
-      reader.onload = function(e) {
-        currentFile = {
-          dataUrl: e.target.result,
-          name: file.name
-        };
-        filePreviewName.textContent = file.name;
-        filePreviewThumb.src = e.target.result;
-        filePreviewThumb.style.display = 'block';
-        filePreviewContainer.style.display = 'flex';
-      };
-      reader.readAsDataURL(file);
-    }
-
-    function clearSelectedFile() {
-      currentFile = null;
-      fileInput.value = '';
-      filePreviewContainer.style.display = 'none';
-      filePreviewThumb.src = '';
-      filePreviewName.textContent = '';
-    }
-
-    function selectPrompt(text) {
-      userInput.value = text;
-      userInput.focus();
-    }
-
-    function resetChat() {
-      messageList.innerHTML = '';
-      welcomeScreen.style.display = 'flex';
-      bottomBanner.style.display = 'flex';
-      contentsHistory = [];
-      clearSelectedFile();
-    }
-
-    function appendMessage(content, sender, isHTML = false, fileObj = null) {
-      const msgDiv = document.createElement('div');
-      msgDiv.classList.add('message-bubble', sender === 'user' ? 'message-user' : 'message-assistant');
-      
-      let htmlContent = '';
-      if (fileObj) {
-        htmlContent += `<img src="${fileObj.dataUrl}" class="message-media-img" alt="Media envoyé" />`;
-      }
-
-      if (isHTML) {
-        htmlContent += content;
-        msgDiv.innerHTML = htmlContent;
-      } else {
-        if (sender === 'assistant') {
-          htmlContent += marked.parse(content);
-          msgDiv.innerHTML = htmlContent;
-        } else {
-          if (content) {
-            const textNode = document.createElement('div');
-            textNode.textContent = content;
-            htmlContent += textNode.innerHTML;
-          }
-          msgDiv.innerHTML = htmlContent;
-        }
-      }
-
-      messageList.appendChild(msgDiv);
-      chatBody.scrollTop = chatBody.scrollHeight;
-      return msgDiv;
-    }
-
-    chatForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const text = userInput.value.trim();
-      if (!text && !currentFile) return;
-
-      if (welcomeScreen.style.display !== 'none') {
-        welcomeScreen.style.display = 'none';
-        bottomBanner.style.display = 'none';
-      }
-
-      const attachedFile = currentFile;
-      appendMessage(text, 'user', false, attachedFile);
-      
-      userInput.value = '';
-      clearSelectedFile();
-
-      // Choix dynamique du modèle selon la présence d'une image
-      const modelToUse = attachedFile ? "qwen/qwen3.6-27b" : "openai/gpt-oss-20b";
-
-      // Construction du message pour l'historique et l'API
-      let userPayloadContent;
-      if (attachedFile) {
-        // Injection d'une consigne explicite de langue pour le modèle multimodal
-        const userPromptText = text || "Analyse cette image.";
-        const fullPromptWithLangInstruction = `${userPromptText}\n\n[IMPORTANT: Respond strictly in the exact same language as the text query above.]`;
-        
-        userPayloadContent = [
-          { type: "text", text: fullPromptWithLangInstruction },
-          { type: "image_url", image_url: { url: attachedFile.dataUrl } }
-        ];
-        contentsHistory.push({ role: "user", content: text ? `${text} [Image jointe]` : "[Image jointe]" });
-      } else {
-        userPayloadContent = text;
-        contentsHistory.push({ role: "user", content: text });
-      }
-
-      const loadingMsg = appendMessage(loaderHTML, 'assistant', true);
-
-      if (!apiKey) {
-        loadingMsg.innerHTML = "Erreur : La clé GROQ_API_KEY est absente dans st.secrets. ⚠️";
-        return;
-      }
-
-      try {
-        const groqUrl = "https://api.groq.com/openai/v1/chat/completions";
-
-        const currentMessageObject = { role: "user", content: userPayloadContent };
-        
-        let messagesToSend = [];
-        if (attachedFile) {
-          messagesToSend = [{ role: "system", content: systemPrompt }, currentMessageObject];
-        } else {
-          messagesToSend = [
-            { role: "system", content: systemPrompt },
-            ...contentsHistory.slice(-10)
-          ];
-        }
-
-        const response = await fetch(groqUrl, {
-          method: "POST",
-          headers: {
-            "Authorization": "Bearer " + apiKey,
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            model: modelToUse,
-            messages: messagesToSend,
-            temperature: 0.7,
-            max_tokens: 1024
-          })
-        });
-
-        const data = await response.json();
-
-        if (response.ok && data.choices && data.choices[0].message.content) {
-          const assistantReply = data.choices[0].message.content;
-          
-          loadingMsg.innerHTML = marked.parse(assistantReply);
-          
-          contentsHistory.push({
-            role: "assistant",
-            content: assistantReply
-          });
-        } else {
-          loadingMsg.innerHTML = "Erreur Groq (" + response.status + ") : " + (data.error?.message || "Erreur lors de la génération");
-        }
-      } catch (err) {
-        loadingMsg.innerHTML = "Erreur de connexion avec l'API Groq. ⚠️";
-      }
-    });
-  </script>
-</body>
-</html>
-""".replace("__LOGO_B64__", logo_b64).replace("__GROQ_API_KEY__", GROQ_API_KEY)
-
-# Intégration dans Streamlit
-st.components.v1.html(
-    html_code,
-    height=900,
-)
+    try:
+        render_chat()
+    except Exception as error:
+        st.error(f"Erreur de l'application : {error}")
