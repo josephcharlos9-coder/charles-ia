@@ -1,3 +1,5 @@
 streamlit
 duckduckgo-search
 groq
+supabase
+bcrypt
