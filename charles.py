@@ -16,7 +16,7 @@ st.set_page_config(
     page_title="Charles IA",
     page_icon="🤖",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="auto",
 )
 
 SUPABASE_URL = st.secrets.get("SUPABASE_URL", "")
@@ -104,7 +104,40 @@ st.markdown(
     [data-testid="stPopoverBody"] { background:#101a2b; border:1px solid rgba(105,166,220,.25); border-radius:16px; }
     .composer-hint { color:#8fa5c3; text-align:center; font-size:.78rem; margin-top:.35rem; }
     @keyframes logoFloat { 0%,100% { transform:translateY(0); } 50% { transform:translateY(-5px); } }
-    @media (max-width:700px) { .brand-mark { width:88px;height:88px;border-radius:22px; } .hero-wrap { padding:1.2rem 0 .8rem; } .block-container { padding-left:1rem;padding-right:1rem; } }
+    @media (max-width:700px) {
+      html, body, [data-testid="stAppViewContainer"] { overflow-x:hidden!important; }
+      .block-container { max-width:100%!important; padding: .65rem .72rem 8.5rem!important; }
+      .hero-wrap { padding:.25rem 0 .75rem!important; }
+      .hero-logo { width:58px!important;height:58px!important;border-radius:17px!important;margin-bottom:7px!important; }
+      .brand-title { font-size:1.72rem!important; letter-spacing:-1px!important; }
+      .brand-subtitle { font-size:.82rem!important; margin-top:4px!important; }
+      .hero-chip { font-size:.65rem!important; padding:5px 9px!important; margin-bottom:7px!important; }
+      .stMarkdown, [data-testid="stMarkdownContainer"] { overflow-wrap:anywhere; }
+      div[data-testid="stChatMessage"] { padding:.45rem 0!important; margin-bottom:.65rem!important; }
+      div[data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] { font-size:.96rem!important; line-height:1.72!important; }
+      div[data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] pre { max-width:100%; overflow-x:auto; white-space:pre; font-size:.82rem; }
+      div[data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] table { display:block; max-width:100%; overflow-x:auto; }
+      /* Keep the plus, message field and send control on one compact row. */
+      .stHorizontalBlock { flex-wrap:nowrap!important; gap:.35rem!important; align-items:flex-end!important; }
+      .stHorizontalBlock > [data-testid="column"] { min-width:0!important; padding:0!important; }
+      .stHorizontalBlock [data-testid="stPopover"] > button { min-height:3rem!important; min-width:2.85rem!important; padding:0!important; }
+      .stHorizontalBlock .stTextInput input { min-height:3rem!important; height:3rem!important; padding:0 .7rem!important; font-size:16px!important; border-radius:15px!important; }
+      .stHorizontalBlock .stButton > button { min-height:3rem!important; height:3rem!important; padding:0 .55rem!important; font-size:.78rem!important; white-space:nowrap!important; }
+      /* Composer stays reachable above the phone keyboard/navigation area. */
+      .st-key-chat_composer { position:fixed!important; z-index:999!important; left:0!important; right:0!important; bottom:0!important; width:100%!important; padding:.55rem .65rem calc(.65rem + env(safe-area-inset-bottom))!important; background:linear-gradient(180deg,rgba(7,12,23,.78),rgba(7,12,23,.98) 24%)!important; border-top:1px solid rgba(104,165,226,.18)!important; backdrop-filter:blur(20px)!important; box-shadow:0 -12px 36px rgba(0,0,0,.28)!important; }
+      .st-key-chat_composer [data-testid="stMarkdownContainer"] p { margin-bottom:.25rem!important; }
+      .composer-hint { font-size:.68rem!important; margin-top:.25rem!important; }
+      [data-testid="stSidebar"] { width:min(88vw,340px)!important; }
+      [data-testid="stSidebarContent"] { padding-top:.6rem!important; }
+      [data-testid="stFileUploader"] { padding:.3rem!important; }
+      .stButton>button, .stFormSubmitButton>button { min-height:2.9rem; }
+    }
+    @media (min-width:701px) {
+      .st-key-chat_composer { max-width:900px; margin-left:auto; margin-right:auto; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration:.01ms!important; animation-iteration-count:1!important; transition-duration:.01ms!important; }
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -700,18 +733,15 @@ def render_chat():
         st.session_state["composer_prompt"] = ""
         st.session_state["clear_composer"] = False
 
-    # Brand header: use the user's official Charles IA logo.
-    st.markdown("<div class='hero-wrap'>", unsafe_allow_html=True)
-    _, brand_col, _ = st.columns([1, 1.2, 1])
-    with brand_col:
-        st.image(LOGO_BYTES, width=150)
+    # Compact branded header: one-column layout adapts cleanly to phones and desktop.
+    logo_uri = "data:image/webp;base64," + base64.b64encode(LOGO_BYTES).decode("ascii")
     st.markdown(
-        """
-        <div style="text-align:center;margin-top:-8px">
-          <div class="hero-chip">✦ Votre espace d'intelligence</div>
+        f"""
+        <div class="hero-wrap" style="text-align:center">
+          <img class="hero-logo" src="{logo_uri}" alt="Logo Charles IA" style="width:82px;height:82px;object-fit:cover;border-radius:22px;border:1px solid rgba(86,224,224,.25);box-shadow:0 0 38px rgba(35,168,231,.2);margin-bottom:10px" />
+          <div><span class="hero-chip">✦ Votre espace d'intelligence</span></div>
           <div class="brand-title">Charles IA</div>
           <div class="brand-subtitle">Une idée, une question, un projet. Commençons.</div>
-        </div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -748,10 +778,10 @@ def render_chat():
         with st.chat_message(message["role"]):
             st.markdown(message["content"], unsafe_allow_html=False)
 
-    # Attachment controls live inside the plus menu of the composer.
+    # Attachment controls and input are grouped in a responsive, mobile-friendly composer.
     upload_key = f"composer_upload_{st.session_state.image_upload_version}"
     camera_key = f"composer_camera_{st.session_state.image_upload_version}"
-    with st.container():
+    with st.container(key="chat_composer"):
         left, middle, right = st.columns([0.12, 0.70, 0.18], vertical_alignment="bottom")
         with left:
             camera_photo = None
