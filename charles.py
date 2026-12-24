@@ -101,37 +101,57 @@ st.markdown(
     div[data-testid="stPopover"] > button { min-height:3.25rem; width:100%; border-radius:17px; font-size:1.35rem; background:rgba(17,30,49,.9); border:1px solid rgba(91,163,224,.32); }
     .stButton>button[kind="primary"] { background:linear-gradient(110deg,#2479d8,#12b9ae)!important; border:0!important; box-shadow:0 7px 24px rgba(19,157,195,.22); font-weight:700; }
     .stButton>button[kind="primary"]:hover { box-shadow:0 10px 30px rgba(19,197,193,.30); transform:translateY(-1px); }
-    [data-testid="stPopoverBody"] { background:#101a2b; border:1px solid rgba(105,166,220,.25); border-radius:16px; }
+    [data-testid="stPopoverBody"] { background:#101a2b; border:1px solid rgba(105,166,220,.25); border-radius:16px; max-width:min(92vw,360px)!important; }
     .composer-hint { color:#8fa5c3; text-align:center; font-size:.78rem; margin-top:.35rem; }
+    .think-pill { display:inline-flex; align-items:center; gap:5px; font-size:.72rem; color:#8ef2e6; background:rgba(18,185,174,.14); border:1px solid rgba(107,232,215,.32); border-radius:999px; padding:2px 8px; margin-bottom:6px; }
+    .attach-chip { display:inline-flex; align-items:center; gap:6px; font-size:.78rem; color:#dce9ff; background:rgba(24,39,66,.92); border:1px solid rgba(114,164,232,.28); border-radius:12px; padding:4px 10px; margin-bottom:6px; }
     @keyframes logoFloat { 0%,100% { transform:translateY(0); } 50% { transform:translateY(-5px); } }
+
     @media (max-width:700px) {
       html, body, [data-testid="stAppViewContainer"] { overflow-x:hidden!important; }
-      .block-container { max-width:100%!important; padding: .65rem .72rem 8.5rem!important; }
-      .hero-wrap { padding:.25rem 0 .75rem!important; }
-      .hero-logo { width:58px!important;height:58px!important;border-radius:17px!important;margin-bottom:7px!important; }
-      .brand-title { font-size:1.72rem!important; letter-spacing:-1px!important; }
-      .brand-subtitle { font-size:.82rem!important; margin-top:4px!important; }
-      .hero-chip { font-size:.65rem!important; padding:5px 9px!important; margin-bottom:7px!important; }
+      .block-container { max-width:100%!important; padding:.6rem .7rem 10.5rem!important; }
+      .hero-wrap { padding:.2rem 0 .7rem!important; }
+      .hero-logo { width:56px!important;height:56px!important;border-radius:16px!important;margin-bottom:6px!important; }
+      .brand-title { font-size:1.68rem!important; letter-spacing:-1px!important; }
+      .brand-subtitle { font-size:.82rem!important; margin-top:3px!important; }
+      .hero-chip { font-size:.64rem!important; padding:4px 9px!important; margin-bottom:6px!important; }
       .stMarkdown, [data-testid="stMarkdownContainer"] { overflow-wrap:anywhere; }
-      div[data-testid="stChatMessage"] { padding:.45rem 0!important; margin-bottom:.65rem!important; }
+      div[data-testid="stChatMessage"] { padding:.42rem .1rem!important; margin-bottom:.6rem!important; }
       div[data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] { font-size:.96rem!important; line-height:1.72!important; }
       div[data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] pre { max-width:100%; overflow-x:auto; white-space:pre; font-size:.82rem; }
       div[data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] table { display:block; max-width:100%; overflow-x:auto; }
-      /* Keep the plus, message field and send control on one compact row. */
-      .stHorizontalBlock { flex-wrap:nowrap!important; gap:.35rem!important; align-items:flex-end!important; }
-      .stHorizontalBlock > [data-testid="column"] { min-width:0!important; padding:0!important; }
-      .stHorizontalBlock [data-testid="stPopover"] > button { min-height:3rem!important; min-width:2.85rem!important; padding:0!important; }
-      .stHorizontalBlock .stTextInput input { min-height:3rem!important; height:3rem!important; padding:0 .7rem!important; font-size:16px!important; border-radius:15px!important; }
-      .stHorizontalBlock .stButton > button { min-height:3rem!important; height:3rem!important; padding:0 .55rem!important; font-size:.78rem!important; white-space:nowrap!important; }
-      /* Composer stays reachable above the phone keyboard/navigation area. */
-      .st-key-chat_composer { position:fixed!important; z-index:999!important; left:0!important; right:0!important; bottom:0!important; width:100%!important; padding:.55rem .65rem calc(.65rem + env(safe-area-inset-bottom))!important; background:linear-gradient(180deg,rgba(7,12,23,.78),rgba(7,12,23,.98) 24%)!important; border-top:1px solid rgba(104,165,226,.18)!important; backdrop-filter:blur(20px)!important; box-shadow:0 -12px 36px rgba(0,0,0,.28)!important; }
-      .st-key-chat_composer [data-testid="stMarkdownContainer"] p { margin-bottom:.25rem!important; }
+
+      /* Keep composer controls aligned on one row without squeezing */
+      .st-key-chat_composer .stHorizontalBlock { flex-wrap:nowrap!important; gap:.35rem!important; align-items:flex-end!important; }
+      .st-key-chat_composer .stHorizontalBlock > [data-testid="column"] { min-width:0!important; padding:0!important; }
+      .st-key-chat_composer [data-testid="stPopover"] > button { min-height:2.95rem!important; min-width:2.85rem!important; padding:0!important; font-size:1.25rem!important; }
+      .st-key-chat_composer .stTextInput input { min-height:2.95rem!important; height:2.95rem!important; padding:0 .7rem!important; font-size:16px!important; border-radius:15px!important; }
+      .st-key-chat_composer .stButton > button { min-height:2.95rem!important; height:2.95rem!important; padding:0 .65rem!important; font-size:.82rem!important; white-space:nowrap!important; }
+
+      /* Fixed mobile composer with safe-area support */
+      .st-key-chat_composer {
+        position:fixed!important; z-index:999!important; left:0!important; right:0!important; bottom:0!important;
+        width:100%!important; max-height:46dvh; overflow-y:auto;
+        padding:.5rem .65rem calc(.65rem + env(safe-area-inset-bottom))!important;
+        background:linear-gradient(180deg,rgba(7,12,23,.86),rgba(7,12,23,.99) 22%)!important;
+        border-top:1px solid rgba(104,165,226,.22)!important;
+        backdrop-filter:blur(20px)!important;
+        box-shadow:0 -12px 36px rgba(0,0,0,.38)!important;
+        border-radius:18px 18px 0 0!important;
+      }
       .composer-hint { font-size:.68rem!important; margin-top:.25rem!important; }
       [data-testid="stSidebar"] { width:min(88vw,340px)!important; }
-      [data-testid="stSidebarContent"] { padding-top:.6rem!important; }
-      [data-testid="stFileUploader"] { padding:.3rem!important; }
+      [data-testid="stSidebarContent"] { padding-top:.65rem!important; padding-bottom:2rem!important; }
+      [data-testid="stFileUploader"] { padding:.35rem!important; }
+      [data-testid="stFileUploader"] section { padding:.65rem .5rem!important; }
       .stButton>button, .stFormSubmitButton>button { min-height:2.9rem; }
     }
+
+    @media (max-width:460px) {
+      .st-key-chat_composer .stButton > button { padding:0 .52rem!important; font-size:.76rem!important; }
+      .hero-chip { letter-spacing:.04em!important; }
+    }
+
     @media (min-width:701px) {
       .st-key-chat_composer { max-width:900px; margin-left:auto; margin-right:auto; }
     }
@@ -255,7 +275,6 @@ def register_account(username, password):
         )
         account = result.data[0]
 
-        # Connexion automatique dès la création du compte.
         st.session_state.authenticated = True
         st.session_state.account_id = account["id"]
         st.session_state.username = account["username"]
@@ -263,7 +282,6 @@ def register_account(username, password):
         st.session_state.auth_mode = "chat"
         return True, "Compte créé. Bienvenue sur Charles IA !"
     except Exception:
-        # Ne pas révéler les détails internes de la base à l'utilisateur.
         return False, "Ce nom d'utilisateur est peut-être déjà utilisé. Essaie-en un autre."
 
 
@@ -282,7 +300,6 @@ def login_account(username, password):
                 remaining = max(1, int((locked_until - utc_now()).total_seconds() / 60))
                 return False, f"Trop de tentatives. Réessaie dans environ {remaining} minute(s)."
             if locked_until and locked_until <= utc_now():
-                # Réinitialiser le compteur après expiration du blocage.
                 supabase.table("login_attempts").delete().eq(
                     "username_key", username_key
                 ).execute()
@@ -484,7 +501,6 @@ def ask_groq(history, user_text, image_bytes=None, image_mime="image/jpeg", thin
         system_prompt += "\nMode réflexion approfondie activé : analyse soigneusement la demande, vérifie les étapes et hypothèses, puis donne une réponse structurée et complète sans exposer de raisonnement interne privé."
     messages = [{"role": "system", "content": system_prompt}]
 
-    # Contexte récent pour limiter la taille des requêtes.
     for item in history[-12:]:
         if item["role"] in ("user", "assistant"):
             messages.append(
@@ -542,19 +558,18 @@ def ask_groq(history, user_text, image_bytes=None, image_mime="image/jpeg", thin
 # ============================================================
 
 def render_public_chat():
-    """Le mode invité utilise directement le chat, sans authentification."""
     render_chat()
 
 
 def render_auth():
-    st.markdown("<div style='height:4vh'></div>", unsafe_allow_html=True)
-    left, center, right = st.columns([1, 1.15, 1])
+    st.markdown("<div style='height:3vh'></div>", unsafe_allow_html=True)
+    left, center, right = st.columns([0.2, 1.6, 0.2])
 
     with center:
         st.markdown(
             """
-            <div style="text-align:center; margin-bottom:25px;">
-                <div style="font-size:48px;">🤖</div>
+            <div style="text-align:center; margin-bottom:20px;">
+                <div style="font-size:44px;">🤖</div>
                 <div class="brand-title">Charles IA</div>
                 <div class="brand-subtitle">Votre assistant intelligent</div>
             </div>
@@ -650,7 +665,7 @@ def render_auth():
                 st.rerun()
 
         st.markdown(
-            "<p class='muted' style='text-align:center;margin-top:22px;'>Charles IA • Learn, create and explore</p>",
+            "<p class='muted' style='text-align:center;margin-top:20px;'>Charles IA • Learn, create and explore</p>",
             unsafe_allow_html=True,
         )
 
@@ -661,8 +676,11 @@ def render_auth():
 
 def render_sidebar():
     with st.sidebar:
-        st.image(LOGO_BYTES, width=118)
-        st.markdown("<div style='font-family:Space Grotesk,sans-serif;font-size:1.18rem;font-weight:700;background:linear-gradient(90deg,#fff,#83c5ff,#6be8d7);-webkit-background-clip:text;background-clip:text;color:transparent;margin-top:-4px'>Charles IA</div><div class='muted'>Votre assistant intelligent</div>", unsafe_allow_html=True)
+        st.image(LOGO_BYTES, width=104)
+        st.markdown(
+            "<div style='font-family:Space Grotesk,sans-serif;font-size:1.18rem;font-weight:700;background:linear-gradient(90deg,#fff,#83c5ff,#6be8d7);-webkit-background-clip:text;background-clip:text;color:transparent;margin-top:-4px'>Charles IA</div><div class='muted'>Votre assistant intelligent</div>",
+            unsafe_allow_html=True,
+        )
 
         if st.session_state.authenticated:
             st.markdown(f"**{st.session_state.username}**")
@@ -680,13 +698,12 @@ def render_sidebar():
                 conversations = []
 
             query = st.session_state.history_search.strip().lower()
-            if query:
-                conversations = [item for item in conversations if query in item.get("title", "").lower()]
+            filtered = [item for item in conversations if query in item.get("title", "").lower()] if query else conversations
             st.caption("HISTORIQUE")
-            if not conversations:
+            if not filtered:
                 st.caption("Aucune discussion enregistrée.")
             else:
-                for conversation in conversations:
+                for conversation in filtered:
                     is_active = conversation["id"] == st.session_state.active_conversation_id
                     label = ("● " if is_active else "") + conversation["title"]
                     if st.button(label, key=f"conversation_{conversation['id']}", use_container_width=True):
@@ -695,9 +712,9 @@ def render_sidebar():
 
             active_id = st.session_state.active_conversation_id
             if active_id and conversation_belongs_to_user(active_id):
-                with st.expander("Gérer cette discussion"):
-                    current = next((c for c in list_conversations() if c["id"] == active_id), None)
-                    if current:
+                current = next((c for c in conversations if c["id"] == active_id), None)
+                if current:
+                    with st.expander("Gérer cette discussion"):
                         with st.form("rename_form"):
                             new_title = st.text_input("Nouveau titre", value=current["title"], max_chars=70)
                             rename_clicked = st.form_submit_button("Renommer")
@@ -733,7 +750,6 @@ def render_chat():
         st.session_state["composer_prompt"] = ""
         st.session_state["clear_composer"] = False
 
-    # Compact branded header: one-column layout adapts cleanly to phones and desktop.
     logo_uri = "data:image/webp;base64," + base64.b64encode(LOGO_BYTES).decode("ascii")
     st.markdown(
         f"""
@@ -748,7 +764,6 @@ def render_chat():
     )
 
     if st.session_state.authenticated:
-        # Transfer guest messages only when the user explicitly chooses to sign in.
         if st.session_state.guest_history and not st.session_state.active_conversation_id:
             first_user_message = next(
                 (m["content"] for m in st.session_state.guest_history if m["role"] == "user"),
@@ -778,14 +793,14 @@ def render_chat():
         with st.chat_message(message["role"]):
             st.markdown(message["content"], unsafe_allow_html=False)
 
-    # Attachment controls and input are grouped in a responsive, mobile-friendly composer.
     upload_key = f"composer_upload_{st.session_state.image_upload_version}"
     camera_key = f"composer_camera_{st.session_state.image_upload_version}"
     with st.container(key="chat_composer"):
-        left, middle, right = st.columns([0.12, 0.70, 0.18], vertical_alignment="bottom")
+        camera_photo = None
+        selected_file = None
+
+        left, middle, right = st.columns([0.14, 0.66, 0.20], vertical_alignment="bottom")
         with left:
-            camera_photo = None
-            selected_file = None
             with st.popover("＋", use_container_width=True):
                 st.markdown("**Ajouter au message**")
                 source_choice = st.radio(
@@ -822,16 +837,25 @@ def render_chat():
                 key="composer_prompt",
             )
         with right:
-            send_clicked = st.button("Envoyer  ➤", type="primary", use_container_width=True)
+            send_clicked = st.button("Envoyer ➤", type="primary", use_container_width=True)
 
-    attached = camera_photo or selected_file
-    if attached:
-        mime = getattr(attached, "type", "") or ""
-        if mime.startswith("image/"):
-            st.image(attached, caption="Image prête à être envoyée", width=170)
-        else:
-            st.caption(f"📎 Fichier prêt : {attached.name}")
-    st.markdown("<div class='composer-hint'>＋ Ajouter une photo ou un fichier · Think harder pour approfondir</div>", unsafe_allow_html=True)
+        attached = camera_photo or selected_file
+        badges = []
+        if st.session_state.get("think_harder"):
+            badges.append("<span class='think-pill'>✦ Think harder actif</span>")
+        if attached:
+            mime = getattr(attached, "type", "") or ""
+            if mime.startswith("image/"):
+                st.image(attached, caption="Image prête à être envoyée", width=120)
+            else:
+                badges.append(f"<span class='attach-chip'>📎 {attached.name}</span>")
+        if badges:
+            st.markdown(" ".join(badges), unsafe_allow_html=True)
+
+        st.markdown(
+            "<div class='composer-hint'>＋ Photo, caméra ou fichier · Think harder pour approfondir</div>",
+            unsafe_allow_html=True,
+        )
 
     if send_clicked:
         user_text = (prompt or "").strip()
