@@ -169,7 +169,8 @@ def initialize_state():
         "authenticated": False,
         "account_id": None,
         "username": None,
-        "auth_mode": "login",
+        "auth_mode": "chat",
+        "pending_prompt": None,
         "active_conversation_id": None,
         "history_search": "",
     }
@@ -223,13 +224,26 @@ def register_account(username, password):
     ).decode("utf-8")
 
     try:
-        supabase.table("accounts").insert(
-            {
-                "username": username.strip().lower(),
-                "password_hash": password_hash,
-            }
-        ).execute()
-        return True, "Compte créé. Tu peux maintenant te connecter."
+        result = (
+            supabase.table("accounts")
+            .insert(
+                {
+                    "username": username.strip().lower(),
+                    "password_hash": password_hash,
+                }
+            )
+            .select("id, username")
+            .execute()
+        )
+        account = result.data[0]
+
+        # Connexion automatique dès la création du compte.
+        st.session_state.authenticated = True
+        st.session_state.account_id = account["id"]
+        st.session_state.username = account["username"]
+        st.session_state.active_conversation_id = None
+        st.session_state.auth_mode = "chat"
+        return True, "Compte créé. Bienvenue sur Charles IA !"
     except Exception:
         # Ne pas révéler les détails internes de la base à l'utilisateur.
         return False, "Ce nom d'utilisateur est peut-être déjà utilisé. Essaie-en un autre."
@@ -506,6 +520,41 @@ def ask_groq(history, user_text, image_bytes=None, image_mime="image/jpeg"):
 # AUTH SCREEN
 # ============================================================
 
+def render_public_chat():
+    """Affiche le chat dès l'ouverture, sans imposer une connexion."""
+    st.markdown(
+        """
+        <div style="text-align:center; padding:9vh 0 24px 0;">
+            <div style="font-size:52px;">🤖</div>
+            <div class="brand-title">Charles IA</div>
+            <div class="brand-subtitle">Votre assistant intelligent</div>
+            <p style="color:#a1a1aa; margin-top:18px;">Pose ta question. Connecte-toi lorsque tu veux l'envoyer et retrouver tes conversations.</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    left, center, right = st.columns([1, 1.5, 1])
+    with center:
+        if st.button("Se connecter", use_container_width=True):
+            st.session_state.auth_mode = "login"
+            st.rerun()
+        if st.button("Créer un compte", use_container_width=True):
+            st.session_state.auth_mode = "register"
+            st.rerun()
+
+    prompt = st.chat_input("Écris ta question à Charles IA...")
+    if prompt and prompt.strip():
+        st.session_state.pending_prompt = prompt.strip()
+        st.session_state.auth_mode = "choice"
+        st.rerun()
+
+    st.markdown(
+        "<p class='muted' style='text-align:center;margin-top:22px;'>Charles IA • Learn, create and explore</p>",
+        unsafe_allow_html=True,
+    )
+
+
 def render_auth():
     st.markdown("<div style='height:4vh'></div>", unsafe_allow_html=True)
     left, center, right = st.columns([1, 1.15, 1])
@@ -522,7 +571,23 @@ def render_auth():
             unsafe_allow_html=True,
         )
 
-        if st.session_state.auth_mode == "login":
+        if st.session_state.auth_mode == "choice":
+            st.subheader("Avant d'envoyer ta question")
+            st.caption("Connecte-toi pour envoyer ta question et retrouver tes conversations, ou crée un compte gratuitement.")
+            if st.session_state.pending_prompt:
+                st.info(f"Ta question : {st.session_state.pending_prompt}")
+            if st.button("Se connecter", use_container_width=True):
+                st.session_state.auth_mode = "login"
+                st.rerun()
+            if st.button("Créer un compte", use_container_width=True):
+                st.session_state.auth_mode = "register"
+                st.rerun()
+            if st.button("Retour au chat", use_container_width=True):
+                st.session_state.auth_mode = "chat"
+                st.session_state.pending_prompt = None
+                st.rerun()
+
+        elif st.session_state.auth_mode == "login":
             st.subheader("Connexion")
             st.caption("Connecte-toi pour retrouver tes conversations.")
             with st.form("login_form"):
@@ -540,7 +605,7 @@ def render_auth():
                 else:
                     ok, message = login_account(username, password)
                     if ok:
-                        st.success(message)
+                        st.session_state.auth_mode = "chat"
                         st.rerun()
                     else:
                         st.error(message)
@@ -550,8 +615,11 @@ def render_auth():
             if st.button("Créer un compte", use_container_width=True):
                 st.session_state.auth_mode = "register"
                 st.rerun()
+            if st.button("Retour au chat", use_container_width=True):
+                st.session_state.auth_mode = "chat"
+                st.rerun()
 
-        else:
+        elif st.session_state.auth_mode == "register":
             st.subheader("Créer un compte")
             st.caption("Choisis un nom d'utilisateur unique.")
             with st.form("register_form"):
@@ -576,8 +644,8 @@ def render_auth():
                 else:
                     ok, message = register_account(username, password)
                     if ok:
-                        st.success(message)
-                        st.session_state.auth_mode = "login"
+                        st.session_state.auth_mode = "chat"
+                        st.rerun()
                     else:
                         st.error(message)
 
@@ -585,6 +653,9 @@ def render_auth():
             st.write("Tu as déjà un compte ?")
             if st.button("Retour à la connexion", use_container_width=True):
                 st.session_state.auth_mode = "login"
+                st.rerun()
+            if st.button("Retour au chat", use_container_width=True):
+                st.session_state.auth_mode = "chat"
                 st.rerun()
 
         st.markdown(
@@ -727,7 +798,10 @@ def render_chat():
     if uploaded_image:
         st.image(uploaded_image, caption="Image prête à être envoyée", width=220)
 
-    prompt = st.chat_input("Écris ton message à Charles IA...")
+    # Après connexion ou inscription, reprendre automatiquement la question
+    # que le visiteur avait envoyée avant de s'authentifier.
+    pending_prompt = st.session_state.pending_prompt
+    prompt = pending_prompt if pending_prompt else st.chat_input("Écris ton message à Charles IA...")
 
     if prompt:
         if not prompt.strip() and not uploaded_image:
@@ -770,6 +844,8 @@ def render_chat():
                     st.markdown(answer)
 
             save_message(active_id, "assistant", answer)
+            if pending_prompt:
+                st.session_state.pending_prompt = None
             st.rerun()
 
         except Exception as error:
@@ -786,7 +862,10 @@ if not supabase:
         "SUPABASE_SERVICE_ROLE_KEY dans les secrets de ton application Streamlit."
     )
 elif not st.session_state.authenticated:
-    render_auth()
+    if st.session_state.auth_mode == "chat" and not st.session_state.pending_prompt:
+        render_public_chat()
+    else:
+        render_auth()
 else:
     try:
         render_chat()
